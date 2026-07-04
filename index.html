@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Estación Clima · Data Logger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0d0f12;
+    --panel:#14171c;
+    --line:#232830;
+    --texto:#e8e6e1;
+    --apagado:#8b8f98;
+    --ambar:#f5a623;
+    --cian:#2dd4d4;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{
+    background:var(--bg);
+    color:var(--texto);
+    font-family:'Space Grotesk',sans-serif;
+    min-height:100vh;
+    padding:20px 16px 40px;
+    max-width:760px;
+    margin:0 auto;
+  }
+  header{
+    display:flex;justify-content:space-between;align-items:baseline;
+    border-bottom:1px solid var(--line);
+    padding-bottom:14px;margin-bottom:20px;
+  }
+  h1{font-size:1.05rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+  h1 span{color:var(--ambar)}
+  .estado{
+    font-family:'JetBrains Mono',monospace;font-size:.68rem;color:var(--apagado);
+    display:flex;align-items:center;gap:6px;
+  }
+  .punto{width:8px;height:8px;border-radius:50%;background:#555}
+  .punto.on{background:var(--cian);box-shadow:0 0 8px var(--cian)}
+  .punto.off{background:#e05252}
+
+  .tarjetas{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
+  .tarjeta{
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:16px 18px;position:relative;overflow:hidden;
+  }
+  .tarjeta::before{
+    content:"";position:absolute;top:0;left:0;right:0;height:2px;
+  }
+  .tarjeta.temp::before{background:var(--ambar)}
+  .tarjeta.hum::before{background:var(--cian)}
+  .etiqueta{
+    font-family:'JetBrains Mono',monospace;font-size:.65rem;
+    letter-spacing:.12em;text-transform:uppercase;color:var(--apagado);
+    margin-bottom:8px;
+  }
+  .valor{font-family:'JetBrains Mono',monospace;font-size:2.4rem;font-weight:600;line-height:1}
+  .tarjeta.temp .valor{color:var(--ambar)}
+  .tarjeta.hum .valor{color:var(--cian)}
+  .unidad{font-size:1.1rem;color:var(--apagado);font-weight:400}
+  .minmax{
+    font-family:'JetBrains Mono',monospace;font-size:.68rem;color:var(--apagado);
+    margin-top:10px;
+  }
+
+  .controles{display:flex;gap:8px;margin-bottom:14px;align-items:center}
+  .rango{
+    font-family:'JetBrains Mono',monospace;font-size:.7rem;letter-spacing:.08em;
+    background:none;border:1px solid var(--line);color:var(--apagado);
+    padding:6px 14px;border-radius:6px;cursor:pointer;transition:all .15s;
+  }
+  .rango:hover{border-color:var(--apagado)}
+  .rango.activo{border-color:var(--ambar);color:var(--ambar)}
+  .refresco{margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:.65rem;color:var(--apagado)}
+
+  .panel-grafica{
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:16px;height:320px;
+  }
+  #mensaje{
+    text-align:center;padding:40px 20px;color:var(--apagado);
+    font-family:'JetBrains Mono',monospace;font-size:.8rem;line-height:1.7;
+    display:none;
+  }
+  @media (max-width:420px){
+    .valor{font-size:2rem}
+    .panel-grafica{height:260px;padding:12px}
+  }
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none !important;animation:none !important}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Estación <span>Clima</span></h1>
+  <div class="estado"><div class="punto" id="punto"></div><span id="estadoTxt">conectando…</span></div>
+</header>
+
+<div class="tarjetas">
+  <div class="tarjeta temp">
+    <div class="etiqueta">Temperatura</div>
+    <div class="valor"><span id="tempAhora">--</span><span class="unidad">°C</span></div>
+    <div class="minmax" id="tempMinMax">min -- · max --</div>
+  </div>
+  <div class="tarjeta hum">
+    <div class="etiqueta">Humedad</div>
+    <div class="valor"><span id="humAhora">--</span><span class="unidad">%</span></div>
+    <div class="minmax" id="humMinMax">min -- · max --</div>
+  </div>
+</div>
+
+<div class="controles">
+  <button class="rango activo" data-dias="1">24H</button>
+  <button class="rango" data-dias="3">3D</button>
+  <button class="rango" data-dias="7">7D</button>
+  <span class="refresco" id="refresco"></span>
+</div>
+
+<div class="panel-grafica"><canvas id="grafica"></canvas></div>
+<div id="mensaje"></div>
+
+<script>
+// ==================== CONFIGURACIÓN ====================
+const CHANNEL_ID   = "3421844";   // el número de tu canal en ThingSpeak
+const READ_API_KEY = "";                // solo si el canal es privado; si es público déjalo vacío
+const REFRESCO_SEG = 60;                // cada cuánto se actualiza solo
+// ========================================================
+
+let dias = 1;
+let grafica = null;
+let ultimaCarga = null;
+
+const $ = id => document.getElementById(id);
+
+function urlFeeds(){
+  let u = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?days=${dias}`;
+  if (READ_API_KEY) u += `&api_key=${READ_API_KEY}`;
+  return u;
+}
+
+function fmtHora(d){
+  return d.toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit',hour12:false});
+}
+function fmtDiaHora(d){
+  return d.toLocaleDateString('es-CO',{weekday:'short',day:'numeric'}) + ' ' + fmtHora(d);
+}
+
+async function cargar(){
+  if (CHANNEL_ID === "TU_CHANNEL_ID"){
+    mostrarMensaje("Configura tu CHANNEL_ID al inicio del script para conectar el dashboard con tu canal de ThingSpeak.");
+    return;
+  }
+  try{
+    const r = await fetch(urlFeeds());
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    const feeds = (data.feeds || []).filter(f => f.field1 !== null && f.field2 !== null);
+
+    if (feeds.length === 0){
+      mostrarMensaje("El canal respondió pero aún no tiene lecturas en este rango. Verifica que la ESP32 esté enviando datos.");
+      return;
+    }
+    ocultarMensaje();
+
+    const fechas = feeds.map(f => new Date(f.created_at));
+    const temps  = feeds.map(f => parseFloat(f.field1));
+    const hums   = feeds.map(f => parseFloat(f.field2));
+    const labels = fechas.map(d => dias === 1 ? fmtHora(d) : fmtDiaHora(d));
+
+    // Valores actuales y min/max
+    $('tempAhora').textContent = temps[temps.length-1].toFixed(0);
+    $('humAhora').textContent  = hums[hums.length-1].toFixed(0);
+    $('tempMinMax').textContent = `min ${Math.min(...temps)} · max ${Math.max(...temps)}`;
+    $('humMinMax').textContent  = `min ${Math.min(...hums)} · max ${Math.max(...hums)}`;
+
+    // Estado: en línea si la última lectura es de hace menos de 25 min
+    const minDesde = (Date.now() - fechas[fechas.length-1].getTime()) / 60000;
+    const punto = $('punto');
+    if (minDesde < 25){
+      punto.className = 'punto on';
+      $('estadoTxt').textContent = 'en línea';
+    } else {
+      punto.className = 'punto off';
+      $('estadoTxt').textContent = `última lectura hace ${Math.round(minDesde)} min`;
+    }
+
+    dibujar(labels, temps, hums);
+    ultimaCarga = Date.now();
+  } catch(e){
+    mostrarMensaje("No se pudo consultar ThingSpeak (" + e.message + "). Revisa el CHANNEL_ID, la API Key o tu conexión, y recarga la página.");
+  }
+}
+
+function dibujar(labels, temps, hums){
+  const ctx = $('grafica').getContext('2d');
+  const datos = {
+    labels,
+    datasets: [
+      {
+        label:'Temperatura (°C)', data:temps, yAxisID:'yT',
+        borderColor:'#f5a623', backgroundColor:'rgba(245,166,35,.08)',
+        fill:true, tension:.35, pointRadius:0, borderWidth:2
+      },
+      {
+        label:'Humedad (%)', data:hums, yAxisID:'yH',
+        borderColor:'#2dd4d4', backgroundColor:'rgba(45,212,212,.06)',
+        fill:true, tension:.35, pointRadius:0, borderWidth:2
+      }
+    ]
+  };
+  const opciones = {
+    responsive:true, maintainAspectRatio:false,
+    interaction:{mode:'index', intersect:false},
+    plugins:{
+      legend:{labels:{color:'#8b8f98', font:{family:"'JetBrains Mono', monospace", size:10}, boxWidth:14}},
+      tooltip:{
+        backgroundColor:'#14171c', borderColor:'#232830', borderWidth:1,
+        titleFont:{family:"'JetBrains Mono', monospace"}, bodyFont:{family:"'JetBrains Mono', monospace"}
+      }
+    },
+    scales:{
+      x:{
+        ticks:{color:'#8b8f98', font:{family:"'JetBrains Mono', monospace", size:9}, maxTicksLimit:8},
+        grid:{color:'rgba(35,40,48,.6)'}
+      },
+      yT:{
+        position:'left',
+        ticks:{color:'#f5a623', font:{family:"'JetBrains Mono', monospace", size:10}},
+        grid:{color:'rgba(35,40,48,.6)'}
+      },
+      yH:{
+        position:'right',
+        ticks:{color:'#2dd4d4', font:{family:"'JetBrains Mono', monospace", size:10}},
+        grid:{drawOnChartArea:false}
+      }
+    }
+  };
+  if (grafica){
+    grafica.data = datos;
+    grafica.update();
+  } else {
+    grafica = new Chart(ctx, {type:'line', data:datos, options:opciones});
+  }
+}
+
+function mostrarMensaje(txt){
+  $('mensaje').textContent = txt;
+  $('mensaje').style.display = 'block';
+}
+function ocultarMensaje(){ $('mensaje').style.display = 'none'; }
+
+// Botones de rango
+document.querySelectorAll('.rango').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.rango').forEach(x => x.classList.remove('activo'));
+    b.classList.add('activo');
+    dias = parseInt(b.dataset.dias);
+    cargar();
+  });
+});
+
+// Contador "actualizado hace Xs"
+setInterval(() => {
+  if (ultimaCarga){
+    $('refresco').textContent = `actualizado hace ${Math.round((Date.now()-ultimaCarga)/1000)}s`;
+  }
+}, 1000);
+
+cargar();
+setInterval(cargar, REFRESCO_SEG * 1000);
+</script>
+</body>
+</html>
